@@ -1,10 +1,10 @@
 name: flutter_refactor_plugin
-description: "A new Flutter project."
-publish_to: 'none'
-version: 1.0.0+2
+description: A custom lint plugin that encourages declarative widget composition by suggesting extraction of complex widget trees.
+version: 1.0.0
+homepage: https://github.com/ahmedmamdouh/flutter_refactor_plugin
 
 environment:
-  sdk: ^3.10.0-290.4.beta
+  sdk: ^3.0.0
 
 dependencies:
   flutter:

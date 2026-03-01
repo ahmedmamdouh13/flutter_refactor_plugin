@@ -31,7 +31,7 @@ class PreferDeclarativeOverWidgetNesting extends DartLintRule {
   @override
   void run(
     CustomLintResolver resolver,
-    ErrorReporter reporter,
+    DiagnosticReporter reporter,
     CustomLintContext context,
   ) {
     context.registry.addMethodDeclaration((node) {
@@ -89,27 +89,116 @@ class _ExtractWidgetMethodFix extends DartFix {
 
         // Determine the new method name
         String methodName;
-        if (parameterName != null &&
+
+        // Try smart naming first
+        final smartName = _SmartNamer.getSuggestedName(node);
+        if (smartName != null) {
+          methodName = smartName;
+        } else if (parameterName != null &&
             parameterName != 'child' &&
             parameterName != 'children') {
-          final capitalized =
-              parameterName.substring(0, 1).toUpperCase() +
+          final capitalized = parameterName.substring(0, 1).toUpperCase() +
               parameterName.substring(1);
           methodName = '_build$capitalized';
         } else {
           methodName = '_build$widgetName';
         }
 
-        // Resolve name collisions
-        // Check if method exists in class
-        int suffix = 1;
-        final originalName = methodName;
-        while (classDeclaration.members.any(
-          (m) => m is MethodDeclaration && m.name.lexeme == methodName,
-        )) {
-          methodName = '$originalName$suffix';
-          suffix++;
+        // Coordinate naming with other violations in the same class to avoid collisions
+        // during batch fixes (Fix All).
+        final violationCollector = _ViolationCollector();
+        classDeclaration.visitChildren(violationCollector);
+
+        // Filter violations to only those that would generate the SAME name
+        final conflictingViolations = <InstanceCreationExpression>[];
+        for (final violation in violationCollector.violations) {
+          String? vSmartName = _SmartNamer.getSuggestedName(violation);
+          String vMethodName;
+
+          if (vSmartName != null) {
+            vMethodName = vSmartName;
+          } else {
+            // Fallback logic for violation
+            final vTypeIdentifier = violation.constructorName.type.name;
+            final vWidgetName = vTypeIdentifier.lexeme;
+
+            String? vParameterName;
+            final vParent = violation.parent;
+            if (vParent is NamedExpression) {
+              vParameterName = vParent.name.label.name;
+            }
+
+            if (vParameterName != null &&
+                vParameterName != 'child' &&
+                vParameterName != 'children') {
+              final vCapitalized =
+                  vParameterName.substring(0, 1).toUpperCase() +
+                      vParameterName.substring(1);
+              vMethodName = '_build$vCapitalized';
+            } else {
+              vMethodName = '_build$vWidgetName';
+            }
+          }
+
+          // Use original methodName (base name) for comparison
+          if (vMethodName == methodName) {
+            conflictingViolations.add(violation);
+          }
         }
+
+        // Sort by offset to be deterministic
+        conflictingViolations.sort((a, b) => a.offset.compareTo(b.offset));
+
+        // Find index of current node
+        final index = conflictingViolations.indexOf(node);
+
+        // Simulate name allocation for all conflicting violations up to current index
+        final allocatedNames = <String>{};
+
+        String myAllocatedName = methodName;
+
+        for (int i = 0; i < conflictingViolations.length; i++) {
+          String candidate = methodName; // Start with base name
+          int s = 1; // Suffix counter
+
+          // Loop until we find a free name
+          while (true) {
+            bool collision = false;
+
+            // Check existing members
+            if (classDeclaration.members.any(
+              (m) => m is MethodDeclaration && m.name.lexeme == candidate,
+            )) {
+              collision = true;
+            }
+
+            // Check names allocated to previous violations in this batch
+            if (allocatedNames.contains(candidate)) {
+              collision = true;
+            }
+
+            if (!collision) {
+              break;
+            }
+
+            // Try next suffix
+            // Standard dart convention: name, name2, name3...
+            // So if s=1, suffix is empty? No, usually suffix starts at 2.
+            // But my loop above used 1.
+            // Let's stick to: name, name2, name3.
+            candidate = '$methodName${s + 1}';
+            s++;
+          }
+
+          allocatedNames.add(candidate);
+
+          if (i == index) {
+            myAllocatedName = candidate;
+            break;
+          }
+        }
+
+        methodName = myAllocatedName;
 
         // Determine return type
         String returnType = 'Widget';
@@ -118,7 +207,7 @@ class _ExtractWidgetMethodFix extends DartFix {
           final paramElement = parent.name.label.element;
           if (paramElement is VariableElement) {
             final type = paramElement.type;
-            final typeName = type.getDisplayString(withNullability: false);
+            final typeName = type.getDisplayString();
             returnType = typeName;
           }
         }
@@ -168,7 +257,7 @@ class _ExtractWidgetMethodFix extends DartFix {
         sb.write('$returnType $methodName(');
         for (int i = 0; i < parameters.length; i++) {
           final param = parameters[i];
-          final type = param.type.getDisplayString(withNullability: true);
+          final type = param.type.getDisplayString();
           if (i > 0) sb.write(', ');
           sb.write('$type ${param.name!}');
         }
@@ -257,12 +346,38 @@ class _UsedVariableVisitor extends RecursiveAstVisitor<void> {
   }
 }
 
+class _ViolationCollector extends RecursiveAstVisitor<void> {
+  final List<InstanceCreationExpression> violations = [];
+
+  @override
+  void visitInstanceCreationExpression(InstanceCreationExpression node) {
+    if (_WidgetDetector.shouldReport(node)) {
+      violations.add(node);
+      // Don't recurse into children of reported nodes to match lint behavior
+      // (avoid nested flagging)
+      return;
+    }
+    super.visitInstanceCreationExpression(node);
+  }
+}
+
 class _WidgetVisitor extends RecursiveAstVisitor<void> {
-  final ErrorReporter reporter;
+  final DiagnosticReporter reporter;
   final LintCode code;
 
   _WidgetVisitor(this.reporter, this.code);
 
+  @override
+  void visitInstanceCreationExpression(InstanceCreationExpression node) {
+    if (_WidgetDetector.shouldReport(node)) {
+      reporter.atNode(node, code);
+      return;
+    }
+    super.visitInstanceCreationExpression(node);
+  }
+}
+
+class _WidgetDetector {
   static const _structuralWidgets = {
     'MaterialApp',
     'Scaffold',
@@ -290,8 +405,7 @@ class _WidgetVisitor extends RecursiveAstVisitor<void> {
     'NestedScrollView',
     'IndexedStack',
     'PageView',
-    'RichText', // Explicitly added as it behaves structurally for TextSpans
-    // Add other structural widgets as needed
+    'RichText',
   };
 
   static const _ignoredNonWidgets = {
@@ -333,54 +447,37 @@ class _WidgetVisitor extends RecursiveAstVisitor<void> {
     'Path',
     'Canvas',
     'TextPainter',
-    'TextSpan', // Wait, TextSpan IS flagged if we want to extract it? No, user said "TextSpan is NOT a widget" but "RichText... didn't work".
-    // RichText contains TextSpans. If TextSpans are nested deep, maybe we WANT to extract them?
-    // The user said: "I want the fix to be smarter... provide raw materials".
-    // And later: "It didn't work for this example: RichText(children: [TextSpan...])".
-    // This implies they WANTED it to work (i.e. flag and fix).
-    // But TextSpan is NOT a Widget. It is an InlineSpan.
-    // My code checks `!_isWidget(type) && !_isInlineSpan(type)`.
-    // So TextSpan (which is InlineSpan) will NOT be excluded. It will be processed.
-    // And since TextSpan is not in `_structuralWidgets`, it will be flagged if parent is structural.
-    // RichText IS structural. So TextSpan inside RichText will be flagged. This is CORRECT.
-    // So I should NOT add TextSpan to _ignoredNonWidgets.
+    'TextSpan',
   };
 
-  @override
-  void visitInstanceCreationExpression(InstanceCreationExpression node) {
+  static bool shouldReport(InstanceCreationExpression node) {
     // If parent is ReturnStatement or ExpressionFunctionBody, it's the root return.
     final parent = node.parent;
     if (parent is ReturnStatement || parent is ExpressionFunctionBody) {
-      super.visitInstanceCreationExpression(node);
-      return;
+      return false;
     }
 
     // Check if the created object is actually a Widget or InlineSpan (like TextSpan).
-    // We don't want to flag EdgeInsets, BoxDecoration, etc.
     final type = node.constructorName.type.type ?? node.staticType;
     if (type is InterfaceType) {
       if (!_isWidget(type) && !_isInlineSpan(type)) {
-        super.visitInstanceCreationExpression(node);
-        return;
+        return false;
       }
 
       // Determine if this widget is structural using element type hierarchy
       if (_isStructuralWidget(type)) {
-        super.visitInstanceCreationExpression(node);
-        return;
+        return false;
       }
     } else {
       // Fallback: If type is not resolved, maybe check name?
       final typeName = node.constructorName.type.name.lexeme;
 
       if (_ignoredNonWidgets.contains(typeName)) {
-        super.visitInstanceCreationExpression(node);
-        return;
+        return false;
       }
 
       if (_structuralWidgets.contains(typeName)) {
-        super.visitInstanceCreationExpression(node);
-        return;
+        return false;
       }
     }
 
@@ -390,20 +487,13 @@ class _WidgetVisitor extends RecursiveAstVisitor<void> {
     if (parent is ListLiteral) {
       shouldFlag = true;
     } else if (parent is NamedExpression) {
-      // We flag named arguments generally, except maybe 'child' of structural widgets?
-      // No, if it's structural, we visit its children.
-      // If the child is NOT structural (e.g. Text), we flag it.
-      // So yes, flag it.
       shouldFlag = true;
     }
 
     if (shouldFlag) {
       // Check if the parent widget is structural.
-      // If the parent widget is NOT structural (e.g. it's a presentation widget like AppBar or Container),
-      // then nesting another presentation widget inside it is usually fine (composition).
-      // We only want to flag presentation widgets inside LAYOUT (structural) widgets.
-      final parentWidget = node.parent
-          ?.thisOrAncestorOfType<InstanceCreationExpression>();
+      final parentWidget =
+          node.parent?.thisOrAncestorOfType<InstanceCreationExpression>();
       if (parentWidget != null) {
         final parentType = parentWidget.constructorName.type.type;
         bool isParentStructural = false;
@@ -417,49 +507,32 @@ class _WidgetVisitor extends RecursiveAstVisitor<void> {
 
         if (!isParentStructural) {
           // Parent is NOT structural. So it's likely a presentation widget.
-          // Don't flag this node.
-          return;
+          return false;
         }
+      } else {
+        // If parent is not a widget (e.g. ListLiteral in a variable), maybe don't flag?
+        // But the lint logic was: "if parentWidget != null ... if (!isParentStructural) return".
+        // If parentWidget is null (e.g. ListLiteral assigned to var), the lint proceeded to report.
       }
 
-      reporter.atNode(node, code);
-      // Do not recurse into flagged widgets to avoid flagging their children
-      // and creating nested extraction suggestions that might conflict.
-      return;
+      return true;
     }
 
-    super.visitInstanceCreationExpression(node);
+    return false;
   }
 
-  bool _isStructuralWidget(InterfaceType type) {
-    // Check if the type is explicitly in our list first (fast path)
+  static bool _isStructuralWidget(InterfaceType type) {
     if (_structuralWidgets.contains(type.element.name)) {
       return true;
     }
 
-    // Check inheritance hierarchy for common structural base classes
-    // Note: We can't easily check for RenderObjectWidget directly without type resolution of Flutter packages,
-    // but usually checking known structural names is a good start.
-    // However, to be more general, we can look for specific keywords or patterns if we can't resolve the full hierarchy.
-    // Or we can rely on the fact that most layout widgets extend MultiChildRenderObjectWidget or SingleChildRenderObjectWidget.
-
-    // For now, let's stick to the set but we can expand the logic here.
-    // For example, TextSpan is NOT a widget, but it might be used inside RichText.
-    // RichText is a MultiChildRenderObjectWidget, so it IS structural.
-    // The issue reported was about TextSpan.
-    // TextSpan is NOT a Widget. It's an InlineSpan.
-    // If the node returns something that is NOT a Widget, we shouldn't flag it as a "Widget" nesting issue.
-    // But our lint is for "InstanceCreationExpression", which could be anything.
-
-    // We should check if the created object is actually a Widget.
     if (!_isWidget(type)) {
-      return false; // Don't flag non-widgets (like TextSpan)
+      return false;
     }
 
-    // Check for MultiChildRenderObjectWidget or SingleChildRenderObjectWidget
     if (_hasAncestor(type, 'MultiChildRenderObjectWidget') ||
         _hasAncestor(type, 'SingleChildRenderObjectWidget') ||
-        _hasAncestor(type, 'ScrollView') || // ListViews, etc.
+        _hasAncestor(type, 'ScrollView') ||
         _hasAncestor(type, 'Flow')) {
       return true;
     }
@@ -467,20 +540,184 @@ class _WidgetVisitor extends RecursiveAstVisitor<void> {
     return false;
   }
 
-  bool _isWidget(InterfaceType type) {
+  static bool _isWidget(InterfaceType type) {
     return _hasAncestor(type, 'Widget');
   }
 
-  bool _isInlineSpan(InterfaceType type) {
+  static bool _isInlineSpan(InterfaceType type) {
     return _hasAncestor(type, 'InlineSpan');
   }
 
-  bool _hasAncestor(InterfaceType type, String ancestorName) {
+  static bool _hasAncestor(InterfaceType type, String ancestorName) {
     InterfaceType? t = type;
     while (t != null) {
       if (t.element.name == ancestorName) return true;
       t = t.superclass;
     }
     return false;
+  }
+}
+
+class _SmartNamer {
+  static String? getSuggestedName(InstanceCreationExpression node) {
+    // Determine type and constructor name robustly
+    // Note: In newer analyzer versions, use .name (Token) or .name2 (Token)
+    String typeName = node.constructorName.type.name.lexeme;
+    String? constructorName = node.constructorName.name?.name;
+    final prefix = node.constructorName.type.importPrefix?.name.lexeme;
+
+    if (constructorName == null && prefix != null) {
+      // Check if prefix looks like a class (Capitalized)
+      if (prefix.isNotEmpty && prefix[0].toUpperCase() == prefix[0]) {
+        // Assume Image.asset where Image is prefix
+        typeName = prefix;
+        constructorName = node.constructorName.type.name.lexeme;
+      }
+    }
+
+    // 1. Text('Content') or Text(l10n.title)
+    if (typeName == 'Text') {
+      final args = node.argumentList.arguments;
+      if (args.isNotEmpty) {
+        final first = args.first;
+        final extracted = _extractStringFromExpression(first);
+        if (extracted != null) return _formatName(extracted, 'Text');
+      }
+    }
+
+    // 2. Icon(Icons.name)
+    if (typeName == 'Icon') {
+      final args = node.argumentList.arguments;
+      if (args.isNotEmpty) {
+        final first = args.first;
+        final extracted = _extractStringFromExpression(first);
+        if (extracted != null) return _formatName(extracted, 'Icon');
+      }
+    }
+
+    // 3. Buttons with Text/Icon child/icon
+    if (typeName.contains('Button') ||
+        typeName == 'InkWell' ||
+        typeName == 'GestureDetector') {
+      Expression? contentWidget;
+      contentWidget = _findNamedArgument(node, 'child');
+      if (contentWidget == null && typeName == 'IconButton') {
+        contentWidget = _findNamedArgument(node, 'icon');
+      }
+
+      if (contentWidget is InstanceCreationExpression) {
+        final childType = contentWidget.constructorName.type.name.lexeme;
+
+        // If child is Text
+        if (childType == 'Text') {
+          final args = contentWidget.argumentList.arguments;
+          if (args.isNotEmpty) {
+            final first = args.first;
+            final extracted = _extractStringFromExpression(first);
+            if (extracted != null) return _formatName(extracted, typeName);
+          }
+        }
+
+        // If child is Icon
+        if (childType == 'Icon') {
+          final args = contentWidget.argumentList.arguments;
+          if (args.isNotEmpty) {
+            final first = args.first;
+            final extracted = _extractStringFromExpression(first);
+            if (extracted != null) return _formatName(extracted, typeName);
+          }
+        }
+      }
+    }
+
+    // 4. Image.asset('path')
+    if (typeName == 'Image') {
+      if (constructorName == 'asset') {
+        final args = node.argumentList.arguments;
+        if (args.isNotEmpty) {
+          final first = args.first;
+          if (first is SimpleStringLiteral) {
+            final path = first.value;
+            final filename = path.split('/').last.split('.').first;
+            return _formatName(filename, 'Image');
+          }
+        }
+      }
+    }
+
+    // 5. Generic Strategy for Custom Widgets
+    // Look for specific named arguments that might contain content
+    final contentArgNames = [
+      'title',
+      'heading',
+      'label',
+      'content',
+      'text',
+      'message',
+      'caption',
+      'subtitle',
+    ];
+
+    for (final argName in contentArgNames) {
+      final arg = _findNamedArgument(node, argName);
+      if (arg != null) {
+        final extracted = _extractStringFromExpression(arg);
+        if (extracted != null) {
+          return _formatName(extracted, typeName);
+        }
+      }
+    }
+
+    return null;
+  }
+
+  static Expression? _findNamedArgument(
+    InstanceCreationExpression node,
+    String name,
+  ) {
+    for (final arg in node.argumentList.arguments) {
+      if (arg is NamedExpression && arg.name.label.name == name) {
+        return arg.expression;
+      }
+    }
+    return null;
+  }
+
+  static String? _extractStringFromExpression(Expression expression) {
+    if (expression is SimpleStringLiteral) {
+      return expression.value;
+    } else if (expression is PrefixedIdentifier) {
+      return expression.identifier.name;
+    } else if (expression is PropertyAccess) {
+      return expression.propertyName.name;
+    } else if (expression is SimpleIdentifier) {
+      return expression.name;
+    } else if (expression is InstanceCreationExpression) {
+      // Recursive check for Text/Icon inside the argument?
+      // e.g. title: Text('foo')
+      final typeName = expression.constructorName.type.name.lexeme;
+      if (typeName == 'Text') {
+        final args = expression.argumentList.arguments;
+        if (args.isNotEmpty) {
+          final first = args.first;
+          return _extractStringFromExpression(first);
+        }
+      }
+    }
+    return null;
+  }
+
+  static String _formatName(String content, String suffix) {
+    final sanitized = content.replaceAll(RegExp(r'[^a-zA-Z0-9\s]'), '');
+    final parts = sanitized.split(RegExp(r'\s+'));
+    final sb = StringBuffer('_build');
+
+    for (final part in parts) {
+      if (part.isEmpty) continue;
+      sb.write(part[0].toUpperCase() + part.substring(1).toLowerCase());
+    }
+
+    sb.write(suffix);
+    return sb.toString();
   }
 }

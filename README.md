@@ -1,16 +1,76 @@
-# flutter_refactor_plugin
+# Flutter Refactor Plugin
 
-A new Flutter project.
+A custom lint plugin that encourages declarative widget composition by suggesting the extraction of complex widget trees into separate helper methods or widgets.
 
-## Getting Started
+This plugin includes the `prefer_declarative_over_widget_nesting` rule, which flags widget trees that are too deep or complex inside a `build` method and provides a Quick Fix to extract them with intelligent naming.
 
-This project is a starting point for a Flutter application.
+## Features
 
-A few resources to get you started if this is your first Flutter project:
+-   **Lint Rule**: `prefer_declarative_over_widget_nesting` detects when structural widgets (like `Column`, `Row`, `Stack`) contain complex children that should be extracted.
+-   **Smart Naming**: The Quick Fix automatically suggests meaningful names for extracted methods based on the widget's content (e.g., `Text('Login')` -> `_buildLoginText`).
+-   **Context Awareness**: Handles `l10n` variables, `context` access, and custom widgets gracefully.
+-   **Batch Fix Support**: Safely handles "Fix All" operations by coordinating names to avoid collisions (e.g., `_buildBorderLine`, `_buildBorderLine2`).
 
-- [Lab: Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Cookbook: Useful Flutter samples](https://docs.flutter.dev/cookbook)
+## Installation
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+Add the package to your `pubspec.yaml` as a dev dependency, along with `custom_lint`:
+
+```yaml
+dev_dependencies:
+  custom_lint: ^0.8.0
+  flutter_refactor_plugin: ^1.0.0
+```
+
+## Usage
+
+Enable the plugin in your `analysis_options.yaml`:
+
+```yaml
+analyzer:
+  plugins:
+    - custom_lint
+
+custom_lint:
+  rules:
+    - prefer_declarative_over_widget_nesting
+```
+
+## Example
+
+**Before:**
+
+```dart
+Widget build(BuildContext context) {
+  return Scaffold(
+    body: Column(
+      children: [
+        Text('Hello'), // Flagged: "Extract this widget..."
+        Icon(Icons.star),
+      ],
+    ),
+  );
+}
+```
+
+**After (Quick Fix):**
+
+```dart
+Widget build(BuildContext context) {
+  return Scaffold(
+    body: Column(
+      children: [
+        _buildHelloText(),
+        _buildStarIcon(),
+      ],
+    ),
+  );
+}
+
+Widget _buildHelloText() {
+  return Text('Hello');
+}
+
+Widget _buildStarIcon() {
+  return Icon(Icons.star);
+}
+```
