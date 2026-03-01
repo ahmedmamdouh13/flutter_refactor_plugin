@@ -67,6 +67,26 @@ class _ExtractWidgetMethodFix extends DartFix {
     AnalysisError analysisError,
     List<AnalysisError> others,
   ) {
+    // Prevent conflicting edits by skipping nested violations
+    // We only apply the fix to the outermost widget in a nested chain
+    final isNested = others.any((other) {
+      if (other.errorCode.name != 'prefer_declarative_over_widget_nesting') {
+        return false;
+      }
+      if (other.source != analysisError.source) return false;
+
+      final otherStart = other.offset;
+      final otherEnd = otherStart + other.length;
+      final myStart = analysisError.offset;
+      final myEnd = myStart + analysisError.length;
+
+      return otherStart <= myStart &&
+          otherEnd >= myEnd &&
+          (otherStart < myStart || otherEnd > myEnd);
+    });
+
+    if (isNested) return;
+
     context.registry.addInstanceCreationExpression((node) {
       try {
         // Check if this node is the one reported by the lint
