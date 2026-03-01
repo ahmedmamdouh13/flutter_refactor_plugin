@@ -1,0 +1,4 @@
+- [x] Reproduction test `test/repro_named_param_bug.dart` created and fails with incorrect output
+- [x] `visitNamedExpression` override prevents recursive visiting of label
+- [x] `SimpleIdentifier` check robustly ignores named parameter labels
+- [x] Refactoring correctly extracts widgets with named arguments without adding the label as a parameter
