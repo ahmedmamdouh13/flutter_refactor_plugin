@@ -34,10 +34,12 @@ class PreferDeclarativeOverWidgetNesting extends DartLintRule {
     DiagnosticReporter reporter,
     CustomLintContext context,
   ) {
-    context.registry.addMethodDeclaration((node) {
-      // 1. Check return type to decide if we should analyze this method.
-      // We analyze any method that returns a Widget (or subtype).
-      final returnTypeAnnotation = node.returnType;
+    context.registry.addInstanceCreationExpression((node) {
+      // 1. Check if the widget is created inside a method that returns a Widget.
+      final method = node.thisOrAncestorOfType<MethodDeclaration>();
+      if (method == null) return;
+
+      final returnTypeAnnotation = method.returnType;
       if (returnTypeAnnotation == null) return;
 
       final returnTypeName = returnTypeAnnotation.toSource();
@@ -45,9 +47,10 @@ class PreferDeclarativeOverWidgetNesting extends DartLintRule {
         return;
       }
 
-      // 2. Traverse the body to find problematic widget instantiations
-      final visitor = _WidgetVisitor(reporter, _code);
-      node.body.visitChildren(visitor);
+      // 2. Check if this widget instantiation is problematic
+      if (_WidgetDetector.shouldReport(node)) {
+        reporter.atNode(node, _code);
+      }
     });
   }
 
@@ -355,22 +358,6 @@ class _ViolationCollector extends RecursiveAstVisitor<void> {
       violations.add(node);
       // Don't recurse into children of reported nodes to match lint behavior
       // (avoid nested flagging)
-      return;
-    }
-    super.visitInstanceCreationExpression(node);
-  }
-}
-
-class _WidgetVisitor extends RecursiveAstVisitor<void> {
-  final DiagnosticReporter reporter;
-  final LintCode code;
-
-  _WidgetVisitor(this.reporter, this.code);
-
-  @override
-  void visitInstanceCreationExpression(InstanceCreationExpression node) {
-    if (_WidgetDetector.shouldReport(node)) {
-      reporter.atNode(node, code);
       return;
     }
     super.visitInstanceCreationExpression(node);
