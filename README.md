@@ -10,6 +10,7 @@ This plugin includes the `prefer_declarative_over_widget_nesting` rule, which fl
 -   **Smart Naming**: The Quick Fix automatically suggests meaningful names for extracted methods based on the widget's content (e.g., `Text('Login')` -> `_buildLoginText`).
 -   **Context Awareness**: Handles `l10n` variables, `context` access, and custom widgets gracefully.
 -   **Batch Fix Support**: Safely handles "Fix All" operations by coordinating names to avoid collisions (e.g., `_buildBorderLine`, `_buildBorderLine2`).
+-   **Cross-Platform Support**: Automatically downloads the required native helper binary for your platform (Linux, macOS, Windows) on the first run.
 
 ## Installation
 
@@ -20,6 +21,8 @@ dev_dependencies:
   custom_lint: ^0.8.0
   flutter_refactor_plugin: ^1.0.0
 ```
+
+> **Note:** The first time you run `dart run custom_lint` or open the project in your IDE, the plugin will download a small helper binary (~5MB) from GitHub Releases. Internet access is required for this one-time setup.
 
 ## Usage
 

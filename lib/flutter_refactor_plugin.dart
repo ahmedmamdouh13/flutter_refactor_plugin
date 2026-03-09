@@ -5,7 +5,10 @@ PluginBase createPlugin() => _RefactorPlugin();
 
 class _RefactorPlugin extends PluginBase {
   @override
-  List<LintRule> getLintRules(CustomLintConfigs configs) => [
-        PreferDeclarativeOverWidgetNesting(),
-      ];
+  List<LintRule> getLintRules(CustomLintConfigs configs) {
+    // print("DEBUG: RefactorPlugin loaded!");
+    return [
+      PreferDeclarativeOverWidgetNesting(),
+    ];
+  }
 }

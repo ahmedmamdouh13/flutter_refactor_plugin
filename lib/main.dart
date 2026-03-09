@@ -12,12 +12,8 @@ class MyApp extends StatelessWidget {
       title: 'Flutter Demo',
       theme: ThemeData(
           colorScheme: ColorScheme.fromSeed(seedColor: Colors.deepPurple)),
-      home: _buildHome(),
+      home: MyHomePage(title: 'Flutter Demo Home Page'),
     );
-  }
-
-  Widget _buildHome() {
-    return const MyHomePage(title: 'Flutter Demo Home Page');
   }
 }
 
