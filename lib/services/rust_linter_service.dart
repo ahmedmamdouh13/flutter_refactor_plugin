@@ -6,7 +6,7 @@ class RustLinterService {
   static final RustLinterService instance = RustLinterService._();
 
   // Update this version when releasing new binaries
-  static const String kPluginVersion = '1.0.2';
+  static const String kPluginVersion = '1.0.0';
 
   RustLinterService._();
 
@@ -186,7 +186,7 @@ class RustLinterService {
     } else if (Platform.isWindows) {
       os = 'windows';
     } else {
-      print("Unsupported platform: ${Platform.operatingSystem}");
+      print('Unsupported platform: ${Platform.operatingSystem}');
       return false;
     }
 
@@ -194,7 +194,7 @@ class RustLinterService {
     if (Platform.isWindows) assetName += '.exe';
 
     final url =
-        'https://github.com/ahmedmamdouh/flutter_refactor_plugin/releases/download/v$kPluginVersion/$assetName';
+        'https://github.com/ahmedmamdouh13/flutter_refactor_plugin/releases/download/v$kPluginVersion/$assetName';
     print('Downloading from $url to $targetPath');
 
     try {
@@ -205,7 +205,7 @@ class RustLinterService {
           'Invoke-WebRequest -Uri "$url" -OutFile "$targetPath"'
         ]);
         if (result.exitCode != 0) {
-          print("Download failed: ${result.stderr}");
+          print('Download failed: ${result.stderr}');
           return false;
         }
       } else {
@@ -217,7 +217,7 @@ class RustLinterService {
           url
         ]);
         if (result.exitCode != 0) {
-          print("Download failed: ${result.stderr}");
+          print('Download failed: ${result.stderr}');
           return false;
         }
         // Make executable
@@ -226,7 +226,7 @@ class RustLinterService {
 
       return File(targetPath).existsSync();
     } catch (e) {
-      print("Download error: $e");
+      print('Download error: $e');
       return false;
     }
   }
